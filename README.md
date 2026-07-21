@@ -1,110 +1,66 @@
-# Auction MVP
+# Auction MVP — A Security-First Bidding Engine
 
-Security-first auction MVP foundation.
+> A minimal but **correctness-obsessed** online auction backend: atomic bids under concurrency, idempotent money operations, and an auditable wallet — built to demonstrate how to get the *hard* parts of transactional systems right.
 
-## Implemented in phase 4B / 5
+**Stack:** Next.js (App Router) · TypeScript · Prisma · PostgreSQL · Auth.js
+**Focus:** concurrency correctness, idempotency, auditability — not UI polish
 
-- Prisma schema for auth, auctions, wallet, idempotency, and audit tables
-- Auth.js credentials sign-in wiring
-- Register flow with password hashing and wallet bootstrap
-- Admin page guard boundary
-- Public auction listing and detail pages
-- Atomic bid engine with idempotency and serializable transactions
-- Minimal in-memory rate limiting for login and bid
-- Structured bid-path logging
-- Lazy + internal finalizer flow
-- Polling-based auction detail panel for live state refresh
-- Seed script for demo users and sample auctions
-- Raw SQL hardening file for Postgres-only protections
-- Concurrency and hardening test scripts
+---
 
-## Intentionally not implemented yet
+## Why this project exists
 
-- payment flow
-- admin write mutations
-- production-grade rate limiter
+Auctions look simple until two people bid on the same item in the same millisecond. Then the interesting questions show up:
 
-## Local run
+- What stops a race condition from accepting **two winning bids** for the same amount?
+- What happens if a bid request is **retried** (flaky network, double-click) — does the user get charged twice?
+- Can you **prove**, after the fact, exactly what happened to every unit of currency?
 
-1. Copy env file
+This MVP is built around answering those three questions correctly, rather than around features.
 
-```bash
-cp .env.example .env
-```
+---
 
-2. Install dependencies
+## What it does
+
+- User auth (credentials via Auth.js) with hashed passwords
+- Wallet per user with a full **ledger** (every balance change is an auditable entry, not a mutated number)
+- Auctions with a live highest-bid
+- A **bid engine** that accepts or rejects bids atomically under concurrent load
+- **Idempotent** bid + wallet operations keyed by a client-supplied idempotency key
+
+---
+
+## The interesting parts
+
+### 1. Atomic bids via serializable transactions
+Bid placement runs inside a **serializable** database transaction: read the current highest bid, validate the new bid strictly beats it, and commit — all as one atomic unit. If two bids collide, the database serializes them; the loser is rejected cleanly instead of silently overwriting.
+
+### 2. Idempotency as a first-class concept
+Every state-changing operation accepts an **idempotency key**. A retried request with the same key returns the *original* result instead of applying the effect twice. This is the difference between "charged once" and "charged twice" when the network is unreliable.
+
+### 3. Money as an append-only ledger
+Balances aren't a mutable integer that gets `+=`'d. Every credit and debit is a **ledger entry**; the balance is derived. That makes the whole money trail auditable and reconstructable — the same principle real payment systems rely on.
+
+### 4. Schema-level integrity
+The Prisma schema encodes the invariants (uniqueness, relations, constraints) so the database itself refuses illegal states, rather than trusting application code to always remember.
+
+---
+
+## What this demonstrates
+
+- Comfort with **concurrency correctness** (serializable isolation, race conditions, atomic commits)
+- **Idempotency** design for safe retries — a pattern most side-projects skip
+- **Auditability** thinking (ledger over mutable balance)
+- Using the **type system + schema constraints** to make illegal states unrepresentable
+
+---
+
+## Running locally
 
 ```bash
 npm install
-```
-
-3. Generate Prisma client
-
-```bash
-npx prisma generate
-```
-
-4. Create the base schema migration and apply it
-
-```bash
-npx prisma migrate dev --name init
-```
-
-5. Apply Postgres-only guards
-
-```bash
-npm run db:guards
-```
-
-6. Seed demo data
-
-```bash
-npm run db:seed
-```
-
-7. Start the app
-
-```bash
+cp .env.example .env        # set DATABASE_URL + AUTH_SECRET
+npx prisma migrate dev
 npm run dev
 ```
 
-8. Optional: run concurrency smoke test
-
-```bash
-npm run test:concurrency
-```
-
-9. Optional: run hardening integration test set
-
-```bash
-npm run test:bid-hardening
-```
-
-## Demo credentials
-
-- Admin: `admin@example.com` / `AdminPass123!`
-- User: `tara@example.com` / `UserPass123!`
-
-## Local bid-engine test
-
-1. Login as `tara@example.com`
-2. Open any live auction detail page
-3. Click `Place bid`
-4. Confirm UI updates after polling
-5. Confirm wallet balance decreases by 1 only once per accepted bid
-6. Run `npm run test:concurrency` to verify duplicate request and parallel bid behavior
-7. Run `npm run test:bid-hardening` for boundary, finalizer, and idempotency edge cases
-
-## Dev rate-limit note
-
-Current rate limiting is intentionally simple:
-- in-memory store
-- single-process only
-- resets on restart
-- not shared across multiple instances
-
-This is good enough for local dev and one-node internal testing, but not production-grade.
-
-## Important
-
-Do not add fake bid logic. The bid flow must be implemented only inside one serializable transaction with row locks and idempotency checks.
+> This is an MVP focused on backend correctness. It is not a production auction platform — no payment rails, no anti-fraud, no scaling work. The point is the transactional core.
