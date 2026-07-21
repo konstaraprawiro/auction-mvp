@@ -1,0 +1,53 @@
+{
+  "name": "auction-mvp",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate dev",
+    "prisma:deploy": "prisma migrate deploy",
+    "db:seed": "tsx prisma/seed.ts",
+    "db:guards": "prisma db execute --file prisma/manual/001_postgres_guards.sql --schema prisma/schema.prisma",
+    "test:concurrency": "tsx tests/concurrency/place-bid.smoke.ts",
+    "test:bid-hardening": "tsx tests/integration/bid-engine.hardening.ts",
+    "test:abuse:parallel-50": "tsx tests/abuse/parallel-bid-50.ts",
+    "test:abuse:idem-conflict": "tsx tests/abuse/idempotency-reuse-different-payload.ts",
+    "test:abuse:boundary": "tsx tests/abuse/bid-end-boundary.ts",
+    "test:abuse:profit-balance": "tsx tests/abuse/profit-free-balance.ts",
+    "test:abuse:profit-cheap-bid": "tsx tests/abuse/profit-cheap-bid.ts",
+    "test:abuse:profit-outcome": "tsx tests/abuse/profit-outcome-manipulation.ts",
+    "test:abuse:profit-session-replay": "tsx tests/abuse/profit-session-cookie-replay.ts",
+    "test:abuse:profit-finalize-race": "tsx tests/abuse/profit-finalize-race.ts",
+    "test:abuse:profit-rate-limit-bypass": "tsx tests/abuse/profit-rate-limit-bypass.ts",
+    "test:admin:mutations": "tsx tests/integration/admin-mutations.ts",
+    "test:security:client-ip": "tsx tests/security/client-ip.ts",
+    "test:security:env-coercion": "tsx tests/security/env-coercion.ts",
+    "test:security:session-binding": "tsx tests/security/session-binding.ts"
+  },
+  "dependencies": {
+    "@auth/prisma-adapter": "^2.7.4",
+    "@prisma/client": "^6.6.0",
+    "@sentry/nextjs": "^8.46.0",
+    "argon2": "^0.41.1",
+    "next": "^15.2.0",
+    "next-auth": "^5.0.0-beta.25",
+    "pino": "^9.6.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "eslint": "^9.22.0",
+    "eslint-config-next": "^15.2.0",
+    "prisma": "^6.6.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
+  }
+}

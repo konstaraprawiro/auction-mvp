@@ -1,0 +1,307 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum AuctionStatus {
+  DRAFT
+  SCHEDULED
+  LIVE
+  ENDED
+  FINALIZED
+  CANCELLED
+}
+
+enum LedgerEntryType {
+  CREDIT
+  DEBIT
+}
+
+enum LedgerReasonCode {
+  ADMIN_GRANT
+  ADMIN_DEDUCT
+  BID_SPEND
+  PAYMENT_TOPUP
+  REFUND
+}
+
+enum ReferenceType {
+  BID
+  ADMIN_ADJUSTMENT
+  PAYMENT
+}
+
+enum IdempotencyScope {
+  PLACE_BID
+  ADMIN_CREDIT_ADJUSTMENT
+  ADMIN_START_AUCTION
+  ADMIN_END_AUCTION
+  PAYMENT_WEBHOOK
+}
+
+enum IdempotencyStatus {
+  PROCESSING
+  SUCCEEDED
+  FAILED
+}
+
+enum AuditAction {
+  AUCTION_CREATE
+  AUCTION_UPDATE
+  AUCTION_START
+  AUCTION_END
+  CREDIT_ADJUST
+}
+
+enum AuditTargetType {
+  AUCTION
+  WALLET
+  USER
+}
+
+model User {
+  id              String           @id @default(uuid())
+  email           String           @unique
+  emailVerified   DateTime?        @map("email_verified_at")
+  name            String?
+  image           String?
+  passwordHash    String           @map("password_hash")
+  role            UserRole         @default(USER)
+  status          UserStatus       @default(ACTIVE)
+  lastLoginAt     DateTime?        @map("last_login_at")
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+
+  sessions        Session[]
+  accounts        Account[]
+  createdAuctions Auction[]        @relation("AuctionCreatedBy")
+  leadingAuctions Auction[]        @relation("AuctionCurrentLeader")
+  wonAuctions     Auction[]        @relation("AuctionWinner")
+  bids            Bid[]
+  walletAccount   WalletAccount?
+  walletEntries   WalletLedger[]   @relation("WalletLedgerUser")
+  walletAuthored  WalletLedger[]   @relation("WalletLedgerCreatedBy")
+  idempotencyKeys IdempotencyKey[] @relation("IdempotencyActor")
+  adminAuditLogs  AdminAuditLog[]  @relation("AdminActor")
+
+  @@map("users")
+  @@index([role])
+  @@index([status])
+}
+
+model Session {
+  id           String   @id @default(uuid())
+  sessionToken String   @unique @map("session_token")
+  userId       String   @map("user_id")
+  expires      DateTime @map("expires_at")
+  ipAddress    String?  @map("ip_address")
+  userAgent    String?  @map("user_agent")
+  lastSeenAt   DateTime @default(now()) @map("last_seen_at")
+  revokedAt    DateTime? @map("revoked_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+  @@index([userId])
+  @@index([expires])
+  @@index([userId, revokedAt])
+}
+
+model Account {
+  id                String  @id @default(uuid())
+  userId            String  @map("user_id")
+  type              String
+  provider          String
+  providerAccountId String  @map("provider_account_id")
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+model Auction {
+  id                     String         @id @default(uuid())
+  slug                   String         @unique
+  title                  String
+  description            String
+  imageUrl               String?        @map("image_url")
+  retailPriceCents       Int            @map("retail_price_cents")
+  startPriceCents        Int            @map("start_price_cents")
+  currentPriceCents      Int            @map("current_price_cents")
+  bidCostCredits         Int            @map("bid_cost_credits")
+  priceIncrementCents    Int            @map("price_increment_cents")
+  extensionWindowSeconds Int            @map("extension_window_seconds")
+  extensionSeconds       Int            @map("extension_seconds")
+  status                 AuctionStatus  @default(DRAFT)
+  scheduledStartAt       DateTime?      @map("scheduled_start_at")
+  startedAt              DateTime?      @map("started_at")
+  endsAt                 DateTime?      @map("ends_at")
+  endedAt                DateTime?      @map("ended_at")
+  finalizedAt            DateTime?      @map("finalized_at")
+  currentLeaderUserId    String?        @map("current_leader_user_id")
+  winnerUserId           String?        @map("winner_user_id")
+  totalBids              Int            @default(0) @map("total_bids")
+  lastBidAt              DateTime?      @map("last_bid_at")
+  version                Int            @default(0)
+  createdByUserId        String         @map("created_by_user_id")
+  createdAt              DateTime       @default(now()) @map("created_at")
+  updatedAt              DateTime       @updatedAt @map("updated_at")
+
+  createdByUser   User          @relation("AuctionCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  currentLeader   User?         @relation("AuctionCurrentLeader", fields: [currentLeaderUserId], references: [id], onDelete: SetNull)
+  winnerUser      User?         @relation("AuctionWinner", fields: [winnerUserId], references: [id], onDelete: SetNull)
+  bids            Bid[]
+  walletEntries   WalletLedger[]
+
+  @@map("auctions")
+  @@index([status])
+  @@index([status, scheduledStartAt])
+  @@index([status, endsAt])
+  @@index([currentLeaderUserId])
+}
+
+model Bid {
+  id                String         @id @default(uuid())
+  auctionId         String         @map("auction_id")
+  userId            String         @map("user_id")
+  auctionBidSeq     Int            @map("auction_bid_seq")
+  bidCostCredits    Int            @map("bid_cost_credits")
+  priceBeforeCents  Int            @map("price_before_cents")
+  priceAfterCents   Int            @map("price_after_cents")
+  placedAt          DateTime       @default(now()) @map("placed_at")
+  resultingEndsAt   DateTime       @map("resulting_ends_at")
+  walletLedgerId    String         @unique @map("wallet_ledger_id")
+  idempotencyKeyId  String         @unique @map("idempotency_key_id")
+
+  auction         Auction         @relation(fields: [auctionId], references: [id], onDelete: Restrict)
+  user            User            @relation(fields: [userId], references: [id], onDelete: Restrict)
+  walletLedger    WalletLedger    @relation(fields: [walletLedgerId], references: [id], onDelete: Restrict)
+  idempotencyKey  IdempotencyKey  @relation(fields: [idempotencyKeyId], references: [id], onDelete: Restrict)
+
+  @@map("bids")
+  @@unique([auctionId, auctionBidSeq])
+  @@index([auctionId, auctionBidSeq])
+  @@index([auctionId, placedAt(sort: Desc)])
+  @@index([userId, placedAt(sort: Desc)])
+}
+
+model WalletAccount {
+  id                    String         @id @default(uuid())
+  userId                String         @unique @map("user_id")
+  currentBalanceCredits Int            @default(0) @map("current_balance_credits")
+  version               Int            @default(0)
+  createdAt             DateTime       @default(now()) @map("created_at")
+  updatedAt             DateTime       @updatedAt @map("updated_at")
+
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ledgerEntries WalletLedger[]
+
+  @@map("wallet_accounts")
+}
+
+model WalletLedger {
+  id                   String           @id @default(uuid())
+  walletAccountId      String           @map("wallet_account_id")
+  userId               String           @map("user_id")
+  entryType            LedgerEntryType  @map("entry_type")
+  reasonCode           LedgerReasonCode @map("reason_code")
+  amountCredits        Int              @map("amount_credits")
+  balanceBeforeCredits Int              @map("balance_before_credits")
+  balanceAfterCredits  Int              @map("balance_after_credits")
+  referenceType        ReferenceType    @map("reference_type")
+  referenceId          String?          @map("reference_id")
+  auctionId            String?          @map("auction_id")
+  createdByUserId      String?          @map("created_by_user_id")
+  note                 String?
+  createdAt            DateTime         @default(now()) @map("created_at")
+
+  walletAccount  WalletAccount @relation(fields: [walletAccountId], references: [id], onDelete: Restrict)
+  user           User          @relation("WalletLedgerUser", fields: [userId], references: [id], onDelete: Restrict)
+  auction        Auction?      @relation(fields: [auctionId], references: [id], onDelete: SetNull)
+  createdByUser  User?         @relation("WalletLedgerCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  bid            Bid?
+
+  @@map("wallet_ledger")
+  @@unique([referenceType, referenceId])
+  @@index([walletAccountId, createdAt(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([auctionId, createdAt(sort: Desc)])
+}
+
+model IdempotencyKey {
+  id             String             @id @default(uuid())
+  scope          IdempotencyScope
+  actorKey       String             @map("actor_key")
+  actorUserId    String?            @map("actor_user_id")
+  idempotencyKey String             @map("idempotency_key")
+  requestHash    String             @map("request_hash")
+  status         IdempotencyStatus  @default(PROCESSING)
+  responseCode   Int?               @map("response_code")
+  responseBody   Json?              @map("response_body")
+  resourceType   String?            @map("resource_type")
+  resourceId     String?            @map("resource_id")
+  createdAt      DateTime           @default(now()) @map("created_at")
+  updatedAt      DateTime           @updatedAt @map("updated_at")
+
+  actorUser      User?              @relation("IdempotencyActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  bid            Bid?
+  adminAuditLogs AdminAuditLog[]
+
+  @@map("idempotency_keys")
+  @@unique([scope, actorKey, idempotencyKey])
+  @@index([actorUserId])
+  @@index([scope, createdAt(sort: Desc)])
+}
+
+model AdminAuditLog {
+  id               String           @id @default(uuid())
+  adminUserId      String           @map("admin_user_id")
+  action           AuditAction
+  targetType       AuditTargetType  @map("target_type")
+  targetId         String           @map("target_id")
+  reason           String?
+  beforeData       Json?            @map("before_data")
+  afterData        Json?            @map("after_data")
+  idempotencyKeyId String?          @map("idempotency_key_id")
+  createdAt        DateTime         @default(now()) @map("created_at")
+
+  adminUser      User             @relation("AdminActor", fields: [adminUserId], references: [id], onDelete: Restrict)
+  idempotencyKey IdempotencyKey?  @relation(fields: [idempotencyKeyId], references: [id], onDelete: SetNull)
+
+  @@map("admin_audit_logs")
+  @@index([targetType, targetId, createdAt(sort: Desc)])
+  @@index([adminUserId, createdAt(sort: Desc)])
+  @@index([action, createdAt(sort: Desc)])
+}

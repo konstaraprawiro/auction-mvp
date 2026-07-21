@@ -1,0 +1,9 @@
+node_modules
+.next
+.env
+.env.local
+coverage
+prisma/dev.db
+
+# committed session cookies must never be tracked
+cookies*.txt
